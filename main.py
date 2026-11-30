@@ -5,19 +5,33 @@ import sys
 import time
 import argparse
 from screener import run_market_screener, analyze_specific_coin
+from whale_scanner import run_whale_screener, analyze_whale_coin
 from reporter import print_terminal_report, format_telegram_message, send_telegram_alert, save_to_json
 
 def scan_once(timeframe: str = "4h", enable_telegram: bool = False, symbol: str = "", mode: str = "trend"):
-    mode_desc = "Mode 2: Radar Pre-Pump / Whale Hunter" if mode == "pump" else "Mode 1: Trend Konservatif"
+    if mode == "whale":
+        mode_desc = "Mode 3: Whale & Smart Money Radar"
+    elif mode == "pump":
+        mode_desc = "Mode 2: Radar Pre-Pump / Whale Hunter"
+    else:
+        mode_desc = "Mode 1: Trend Konservatif"
+
     if symbol:
-        print(f"\n[+] Memulai analisis koin khusus: {symbol.upper()} (Triple Screen 1D ➔ 4H ➔ 15M)...")
-        data = analyze_specific_coin(symbol=symbol, timeframe=timeframe, mode=mode)
+        if mode == "whale":
+            print(f"\n[+] Memulai Whale Scan khusus: {symbol.upper()} (TF {timeframe})...")
+            data = analyze_whale_coin(symbol=symbol, timeframe=timeframe)
+        else:
+            print(f"\n[+] Memulai analisis koin khusus: {symbol.upper()} (Triple Screen 1D ➔ 4H ➔ 15M)...")
+            data = analyze_specific_coin(symbol=symbol, timeframe=timeframe, mode=mode)
         if not data:
             print(f"[!] Koin '{symbol}' tidak ditemukan atau datanya tidak mencukupi.")
             return
     else:
         print(f"\n[+] Memulai pemindaian koin di Binance Vision API (Timeframe: {timeframe} | {mode_desc})...")
-        data = run_market_screener(timeframe=timeframe, mode=mode)
+        if mode == "whale":
+            data = run_whale_screener(timeframe=timeframe)
+        else:
+            data = run_market_screener(timeframe=timeframe, mode=mode)
     
     # Cetak ke layar CMD
     print_terminal_report(data)
@@ -39,7 +53,7 @@ def main():
     parser = argparse.ArgumentParser(description="Crypto Market Screener (Binance)")
     parser.add_argument("--symbol", type=str, default="", help="Analisis satu koin spesifik (contoh: --symbol DOGS atau --symbol BTC)")
     parser.add_argument("--timeframe", type=str, default="4h", choices=["15m", "1h", "4h"], help="Timeframe analisis (15m, 1h, 4h)")
-    parser.add_argument("--mode", type=str, default="trend", choices=["trend", "pump"], help="Mode analisis: 'trend' (Konservatif) atau 'pump' (Radar Pre-Pump / Whale Hunter)")
+    parser.add_argument("--mode", type=str, default="trend", choices=["trend", "pump", "whale"], help="Mode analisis: 'trend', 'pump', atau 'whale'")
     parser.add_argument("--loop", type=int, default=0, help="Jalankan berkala tiap X menit (contoh: --loop 15)")
     parser.add_argument("--telegram", action="store_true", help="Kirim hasil ke Telegram")
     args = parser.parse_args()

@@ -8,6 +8,7 @@ import time
 import requests
 from config import TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 from screener import run_market_screener, analyze_specific_coin
+from whale_scanner import run_whale_screener, analyze_whale_coin
 from reporter import format_telegram_message, send_telegram_alert
 
 TELEGRAM_API_URL = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
@@ -20,6 +21,9 @@ def send_menu(chat_id: str):
         "text": (
             "🤖 *[RADAR CRYPTO & INTELIJEN PAUS INTERAKTIF]*\n\n"
             "Silakan pilih *Mode Analisis* yang Anda inginkan:\n\n"
+            "🐋 *Mode 3: Radar Paus (/whale)*\n"
+            "• Memburu koin dengan transaksi jumbo, lonjakan Open Interest, & Top Trader.\n"
+            "• Cek 1 koin: `/whale <koin>` (contoh: `/whale MON`)\n\n"
             "🚀 *Mode 2: Radar Pre-Pump (15m)*\n"
             "• Memburu koin tidur yang diakumulasi Paus & siap meledak (mengabaikan BTC).\n"
             "• Rekomendasi titik Trigger Buy Stop.\n\n"
@@ -33,12 +37,15 @@ def send_menu(chat_id: str):
         "reply_markup": {
             "inline_keyboard": [
                 [
-                    {"text": "🚀 Radar Pre-Pump (15m)", "callback_data": "pump_15m"},
-                    {"text": "🛡️ Trend Aman (4 Jam)", "callback_data": "scan_4h"}
+                    {"text": "🐋 Radar Paus (15m)", "callback_data": "whale_15m"},
+                    {"text": "🚀 Radar Pre-Pump (15m)", "callback_data": "pump_15m"}
                 ],
                 [
-                    {"text": "⚡ Trend Cepat (15 Menit)", "callback_data": "scan_15m"},
+                    {"text": "🛡️ Trend Aman (4 Jam)", "callback_data": "scan_4h"},
                     {"text": "⏱️ Trend Intraday (1 Jam)", "callback_data": "scan_1h"}
+                ],
+                [
+                    {"text": "⚡ Trend Cepat (15 Menit)", "callback_data": "scan_15m"}
                 ]
             ]
         }
@@ -66,14 +73,18 @@ def send_chat_message(chat_id: str, text: str):
 
 def process_scan_request(chat_id: str, timeframe: str = "4h", mode: str = "trend"):
     """Menjalankan pemindaian sesuai timeframe dan mode pilihan dan mengirim hasilnya"""
-    if mode == "pump":
+    if mode == "whale":
+        send_chat_message(chat_id, f"🐋 *Memulai Radar Transaksi Paus ({timeframe})...*\n_Memindai lonjakan Open Interest, Top Trader, & order jumbo..._")
+        data = run_whale_screener(timeframe=timeframe)
+    elif mode == "pump":
         send_chat_message(chat_id, "🚀 *Memulai Radar Pre-Pump (Whale Hunter)...*\n_Memindai anomali volume & akumulasi Paus multi-hari. Tunggu ~25 detik..._")
+        data = run_market_screener(timeframe=timeframe, mode=mode)
     else:
         tf_desc = "15 Menit" if timeframe == "15m" else ("1 Jam" if timeframe == "1h" else "4 Jam")
         send_chat_message(chat_id, f"🔍 *Memulai pemindaian pasar Trend Konservatif ({tf_desc})...*\n_Mohon tunggu sekitar 20-30 detik._")
-    
+        data = run_market_screener(timeframe=timeframe, mode=mode)
+
     print(f"\n[+] Permintaan scan via Telegram diterima (Timeframe: {timeframe} | Mode: {mode})...")
-    data = run_market_screener(timeframe=timeframe, mode=mode)
     msg = format_telegram_message(data)
     
     success = send_telegram_alert(msg)
@@ -142,7 +153,10 @@ def run_bot_listener():
                         answer_callback(cb_id, "Akses ditolak: Anda bukan pemilik bot.")
                         continue
 
-                    if cb_data == "pump_15m":
+                    if cb_data == "whale_15m":
+                        answer_callback(cb_id, "Memulai Radar Transaksi Paus 15m...")
+                        process_scan_request(from_id, "15m", mode="whale")
+                    elif cb_data == "pump_15m":
                         answer_callback(cb_id, "Memulai Radar Pre-Pump 15m...")
                         process_scan_request(from_id, "15m", mode="pump")
                     elif cb_data == "scan_15m":
@@ -167,6 +181,20 @@ def run_bot_listener():
 
                     if text in ["/start", "/menu", "menu", "/help"]:
                         send_menu(from_id)
+                    elif text.startswith("/whale") or text.startswith("/paus"):
+                        parts = text.split()
+                        if len(parts) > 1 and parts[1] not in ["15m", "1h", "4h"]:
+                            target_sym = parts[1]
+                            target_tf = parts[2] if len(parts) > 2 and parts[2] in ["15m", "1h", "4h"] else "15m"
+                            send_chat_message(from_id, f"🐋 *Menganalisis Jejak Paus {target_sym.upper()} ({target_tf})...*")
+                            wdata = analyze_whale_coin(symbol=target_sym, timeframe=target_tf)
+                            if wdata:
+                                send_telegram_alert(format_telegram_message(wdata))
+                            else:
+                                send_chat_message(from_id, f"⚠️ Data paus untuk `{target_sym.upper()}` tidak ditemukan.")
+                        else:
+                            tf = parts[1] if len(parts) > 1 and parts[1] in ["15m", "1h", "4h"] else "15m"
+                            process_scan_request(from_id, tf, mode="whale")
                     elif text.startswith("/pump") or text.startswith("/prepump") or text.startswith("/hunt"):
                         process_scan_request(from_id, "15m", mode="pump")
                     elif text.startswith("/scan"):

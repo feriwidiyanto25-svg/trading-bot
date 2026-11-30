@@ -12,6 +12,27 @@ def format_telegram_message(data: dict) -> str:
     """Membuat pesan ringkas, padat, dan ramah mobile untuk Telegram"""
     now = datetime.datetime.now().strftime("%d %b %H:%M WIB")
 
+    # 0. Format Whale Coin (Cek 1 Koin /whale <koin>)
+    if data.get("is_whale_coin"):
+        return _format_whale_coin_tg(data)
+
+    # 0B. Format Whale Scan (Multi-Koin /whale)
+    if data.get("is_whale_scan"):
+        coins = data.get("coins_analyzed", [])
+        if not coins:
+            return "⚠️ Tidak ada anomali transaksi Paus yang signifikan saat ini."
+        tf = data.get("timeframe", "15m").upper()
+        btc = data.get("btc_status", {})
+        src_note = "Binance Futures + Spot Flow" if data.get("fapi_active") else "Spot Flow + Hyperliquid Perp"
+        msg = f"🐋 *[RADAR TRANSAKSI PAUS - TF {tf}]*\n"
+        msg += f"🕒 {now} | BTC: *{btc.get('desc', 'N/A')}*\n"
+        msg += f"📡 Sumber: _{src_note}_\n"
+        msg += "━━━━━━━━━━━━━━━━━━━━━\n\n"
+        for idx, c in enumerate(coins, 1):
+            msg += _format_whale_coin_tg(c, index=idx)
+            msg += "━━━━━━━━━━━━━━━━━━━━━\n\n"
+        return msg.strip()
+
     # A. Format Singkat: Cek 1 Koin (MTF 1D ➔ 4H ➔ 15M)
     if data.get("is_mtf_check"):
         sym = data.get("symbol", "PAIR")
@@ -112,8 +133,83 @@ def format_telegram_message(data: dict) -> str:
     # C. Fallback Sederhana
     return "⚠️ Tidak ada sinyal koin yang memenuhi kriteria saat ini."
 
+
+def _format_whale_coin_tg(c: dict, index: int = 0) -> str:
+    """Format ringkas kartu sinyal Whale Scanner untuk Telegram."""
+    sym = c.get("symbol", "PAIR")
+    price = c.get("curr_price_str", "0.0")
+    direction = c.get("direction", "LONG")
+    score = c.get("whale_score", 0)
+    dir_badge = "🟢 WHALE LONG" if direction == "LONG" else "🔴 WHALE SHORT"
+    flow = c.get("flow", {})
+    fapi = c.get("fapi", {})
+    hl = c.get("hl", {})
+    intel = c.get("token_intel", {})
+
+    header = f"🐋 *{index}. {sym}* (*${price}*)" if index > 0 else f"🐋 *[WHALE RADAR: {sym}]* (*${price}*)"
+    msg = f"{header}\n"
+    msg += f"🎯 Arah: *{dir_badge}* (Skor: *{score}%*) | 7d: `{c.get('chg_7d', 0):+.1f}%` | 30d: `{c.get('chg_30d', 0):+.1f}%`\n"
+
+    buy_pct = flow.get("buy_pct", 50.0)
+    delta_k = flow.get("net_delta_usd", 0.0) / 1000.0
+    jb = flow.get("jumbo_buy_cnt", 0)
+    js = flow.get("jumbo_sell_cnt", 0)
+    msg += f"• Arus Spot ({flow.get('window_mins', 0)}m): Buy *{buy_pct:.0f}%* | Delta `${delta_k:+.0f}K`"
+    if jb or js:
+        msg += f" | Jumbo: 🟢{jb} / 🔴{js}"
+    msg += "\n"
+
+    deriv_parts = []
+    if fapi.get("oi_chg_pct") is not None:
+        deriv_parts.append(f"OI `{fapi['oi_chg_pct']:+.1f}%`")
+    if fapi.get("top_ls_ratio") is not None:
+        deriv_parts.append(f"TopTrader L/S `{fapi['top_ls_ratio']:.2f}`")
+    if hl.get("oi_usd", 0) > 0:
+        deriv_parts.append(f"HL OI `${hl['oi_usd']/1e6:.2f}M`")
+    deriv_parts.append(f"Funding `{c.get('funding_pct', 0):+.3f}%`")
+    msg += f"• Derivatif: {' | '.join(deriv_parts)}\n"
+
+    msg += f"• Setup {direction}: `{c.get('entry_range')}`\n"
+    msg += f"  SL `{c.get('sl')}` | TP1 `{c.get('tp1')}` | TP2 `{c.get('tp2')}`\n"
+
+    notes = []
+    if intel.get("unlock_note"):
+        notes.append(intel.get("unlock_note"))
+    notes.append(intel.get("security_status", "✅ Bersih"))
+    msg += f"📌 {' | '.join(notes)}\n"
+    return msg
+
+
 def print_terminal_report(data: dict):
     """Menampilkan hasil pemindaian di Terminal secara singkat, padat, dan jelas"""
+    if data.get("is_whale_coin") or data.get("is_whale_scan"):
+        coins = [data] if data.get("is_whale_coin") else data.get("coins_analyzed", [])
+        if not coins:
+            print("\n[!] Tidak ada anomali transaksi Paus yang signifikan saat ini.\n")
+            return
+        print("\n" + "="*72)
+        print(f"🐋 [WHALE & SMART MONEY RADAR - TF {data.get('timeframe', '15m').upper()}]")
+        if data.get("fapi_active") is False:
+            print("📡 Sumber: Spot aggTrades Flow + Hyperliquid Perp DEX (FAPI terblokir ISP lokal)")
+        else:
+            print("📡 Sumber: Binance Futures (OI + Top Trader) + Spot Flow + Hyperliquid")
+        print("="*72)
+        for idx, c in enumerate(coins, 1):
+            flow = c.get("flow", {})
+            fapi = c.get("fapi", {})
+            hl = c.get("hl", {})
+            print(f"\n🐋 {idx}. {c['symbol']} (${c['curr_price_str']}) | {c['direction']} (Skor {c['whale_score']}%) | 7d: {c['chg_7d']:+.1f}% | 30d: {c['chg_30d']:+.1f}%")
+            print(f"   • Spot Flow ({flow.get('window_mins', 0)}m): Buy {flow.get('buy_pct', 50):.0f}% | Net Delta ${flow.get('net_delta_usd', 0)/1000:+.0f}K | Jumbo Buy/Sell: {flow.get('jumbo_buy_cnt', 0)}/{flow.get('jumbo_sell_cnt', 0)}")
+            print(f"   • Alasan: {', '.join(c.get('reasons', []))}")
+            if fapi:
+                print(f"   • Binance Futures: OI Chg {fapi.get('oi_chg_pct', 0):+.1f}% | Top Trader L/S {fapi.get('top_ls_ratio', 1.0):.2f} | Taker Ratio {fapi.get('fapi_taker_ratio', 1.0):.2f}")
+            if hl:
+                print(f"   • Hyperliquid Perp: OI ${hl.get('oi_usd', 0)/1e6:.2f}M | Vol 24h ${hl.get('day_vol_usd', 0)/1e6:.2f}M | Funding {hl.get('funding_pct', 0):+.4f}%")
+            print(f"   • Entry: {c['entry_range']} | SL: {c['sl']} | TP1: {c['tp1']} | TP2: {c['tp2']}")
+            print("-" * 72)
+        print()
+        return
+
     # 1. Terminal: Cek Koin Tunggal
     if data.get("is_mtf_check"):
         sym = data.get("symbol", "PAIR")

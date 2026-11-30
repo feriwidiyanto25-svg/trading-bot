@@ -27,6 +27,7 @@ on:
         options:
           - 'trend'
           - 'pump'
+          - 'whale'
       symbol:
         description: 'Koin Spesifik (Opsional, kosongkan untuk scan pasar, atau isi misal DOGS/BTC/ETH)'
         required: false

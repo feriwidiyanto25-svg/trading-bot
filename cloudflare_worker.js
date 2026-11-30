@@ -33,7 +33,12 @@ export default {
         let notifText = "";
         let chatText = "";
 
-        if (data === "pump_15m") {
+        if (data === "whale_15m") {
+          mode = "whale";
+          timeframe = "15m";
+          notifText = "Memulai Radar Transaksi Paus 15m... Mohon tunggu ~25 detik.";
+          chatText = "🐋 *Permintaan Radar Paus Diterima!*\nSedang memindai lonjakan Open Interest, Top Trader, & order jumbo Paus (*Timeframe 15m*)...\nLaporan akan dikirim ke sini sebentar lagi.";
+        } else if (data === "pump_15m") {
           mode = "pump";
           timeframe = "15m";
           notifText = "Memulai Radar Pre-Pump 15m... Mohon tunggu ~25 detik.";
@@ -115,6 +120,55 @@ export default {
         }
 
         const text = update.message.text.trim().toLowerCase();
+
+        // A2. Perintah Radar Paus: /whale [koin|timeframe]
+        if (text.startsWith("/whale") || text.startsWith("/paus")) {
+          const parts = update.message.text.trim().split(/\s+/);
+          let targetSym = "";
+          let tf = "15m";
+          if (parts.length > 1) {
+            if (["15m", "1h", "4h"].includes(parts[1].toLowerCase())) {
+              tf = parts[1].toLowerCase();
+            } else {
+              targetSym = parts[1].toUpperCase().replace("USDT", "");
+              if (parts.length > 2 && ["15m", "1h", "4h"].includes(parts[2].toLowerCase())) {
+                tf = parts[2].toLowerCase();
+              }
+            }
+          }
+
+          const statusMsg = targetSym
+            ? `🐋 *Menganalisis Jejak Paus ${targetSym}USDT (${tf})...*\nMengecek arus beli/jual jumbo, Open Interest & posisi Top Trader. Laporan segera dikirim!`
+            : `🐋 *Memulai Radar Transaksi Paus (${tf})...*\nMemindai lonjakan Open Interest, Top Trader L/S, & order jumbo. Laporan dikirim ~25 detik lagi.`;
+
+          await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              chat_id: chatId,
+              text: statusMsg,
+              parse_mode: "Markdown"
+            })
+          });
+
+          const inputsPayload = { timeframe: tf, mode: "whale" };
+          if (targetSym) inputsPayload.symbol = targetSym;
+
+          await fetch(`https://api.github.com/repos/${githubRepo}/actions/workflows/screener.yml/dispatches`, {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${githubToken}`,
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "Cloudflare-Worker-Crypto-Bot"
+            },
+            body: JSON.stringify({
+              ref: "main",
+              inputs: inputsPayload
+            })
+          });
+
+          return new Response("OK", { status: 200 });
+        }
 
         // A. Perintah Radar Pre-Pump: /pump, /prepump, /hunt
         if (text.startsWith("/pump") || text.startsWith("/prepump") || text.startsWith("/hunt")) {
@@ -243,6 +297,9 @@ export default {
               text: (
                 "🤖 *[RADAR CRYPTO & INTELIJEN PAUS]*\n\n" +
                 "Silakan pilih *Mode Analisis* yang Anda inginkan:\n\n" +
+                "🐋 *Mode 3: Radar Paus (/whale)*\n" +
+                "• Memburu koin dengan transaksi jumbo, lonjakan Open Interest, & rasio Top Trader.\n" +
+                "• Cek 1 koin: `/whale <koin>` (Contoh: `/whale MON`)\n\n" +
                 "🚀 *Mode 2: Radar Pre-Pump (15m)*\n" +
                 "• Memburu koin tidur yang diakumulasi Paus & siap meledak (mengabaikan BTC).\n" +
                 "• Rekomendasi titik Trigger Buy Stop.\n\n" +
@@ -256,12 +313,15 @@ export default {
               reply_markup: {
                 inline_keyboard: [
                   [
-                    { text: "🚀 Radar Pre-Pump (15m)", callback_data: "pump_15m" },
-                    { text: "🛡️ Trend Aman (4 Jam)", callback_data: "scan_4h" }
+                    { text: "🐋 Radar Paus (15m)", callback_data: "whale_15m" },
+                    { text: "🚀 Radar Pre-Pump (15m)", callback_data: "pump_15m" }
                   ],
                   [
-                    { text: "⚡ Trend Cepat (15 Menit)", callback_data: "scan_15m" },
+                    { text: "🛡️ Trend Aman (4 Jam)", callback_data: "scan_4h" },
                     { text: "⏱️ Trend Intraday (1 Jam)", callback_data: "scan_1h" }
+                  ],
+                  [
+                    { text: "⚡ Trend Cepat (15 Menit)", callback_data: "scan_15m" }
                   ]
                 ]
               }
