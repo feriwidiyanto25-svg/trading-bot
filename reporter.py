@@ -159,6 +159,16 @@ def _format_whale_coin_tg(c: dict, index: int = 0) -> str:
         msg += f" | Jumbo: 🟢{jb} / 🔴{js}"
     msg += "\n"
 
+    ob = c.get("orderbook", {})
+    if ob and (ob.get("top_bid_usd", 0) > 0 or ob.get("top_ask_usd", 0) > 0):
+        tb_usd = ob.get("top_bid_usd", 0) / 1000.0
+        ta_usd = ob.get("top_ask_usd", 0) / 1000.0
+        tb_px = ob.get("top_bid_price", 0)
+        ta_px = ob.get("top_ask_price", 0)
+        nb_usd = ob.get("near_bid_usd", 0) / 1000.0
+        na_usd = ob.get("near_ask_usd", 0) / 1000.0
+        msg += f"• Antrean OB (±5% `${nb_usd:.1f}K` vs `${na_usd:.1f}K`): 🟢Wall `${tb_usd:.1f}K`@{tb_px:g} | 🔴Wall `${ta_usd:.1f}K`@{ta_px:g}\n"
+
     deriv_parts = []
     if fapi.get("oi_chg_pct") is not None:
         deriv_parts.append(f"OI `{fapi['oi_chg_pct']:+.1f}%`")
@@ -196,10 +206,13 @@ def print_terminal_report(data: dict):
         print("="*72)
         for idx, c in enumerate(coins, 1):
             flow = c.get("flow", {})
+            ob = c.get("orderbook", {})
             fapi = c.get("fapi", {})
             hl = c.get("hl", {})
             print(f"\n🐋 {idx}. {c['symbol']} (${c['curr_price_str']}) | {c['direction']} (Skor {c['whale_score']}%) | 7d: {c['chg_7d']:+.1f}% | 30d: {c['chg_30d']:+.1f}%")
             print(f"   • Spot Flow ({flow.get('window_mins', 0)}m): Buy {flow.get('buy_pct', 50):.0f}% | Net Delta ${flow.get('net_delta_usd', 0)/1000:+.0f}K | Jumbo Buy/Sell: {flow.get('jumbo_buy_cnt', 0)}/{flow.get('jumbo_sell_cnt', 0)}")
+            if ob and (ob.get("top_bid_usd", 0) > 0 or ob.get("top_ask_usd", 0) > 0):
+                print(f"   • Antrean OB (±5% ${ob.get('near_bid_usd', 0)/1000:.1f}K vs ${ob.get('near_ask_usd', 0)/1000:.1f}K): Buy Wall ${ob.get('top_bid_usd', 0)/1000:.1f}K@${ob.get('top_bid_price', 0):g} | Sell Wall ${ob.get('top_ask_usd', 0)/1000:.1f}K@${ob.get('top_ask_price', 0):g}")
             print(f"   • Alasan: {', '.join(c.get('reasons', []))}")
             if fapi:
                 print(f"   • Binance Futures: OI Chg {fapi.get('oi_chg_pct', 0):+.1f}% | Top Trader L/S {fapi.get('top_ls_ratio', 1.0):.2f} | Taker Ratio {fapi.get('fapi_taker_ratio', 1.0):.2f}")

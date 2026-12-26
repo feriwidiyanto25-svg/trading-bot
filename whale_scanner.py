@@ -228,6 +228,81 @@ def _get_spot_aggtrades_flow(symbol: str, limit: int = 500) -> Dict[str, Any]:
     return flow
 
 
+def _get_orderbook_walls(symbol: str, curr_price: float, limit: int = 500) -> Dict[str, Any]:
+    """
+    Deteksi antrean besar (Buy Wall & Sell Wall) di orderbook Binance Vision.
+    Fokus pada rentang realistis (-20% s/d +35% dari harga saat ini) agar tidak
+    terjebak antrean iseng yang terlalu jauh.
+    """
+    ob = {
+        "bid_total_usd": 0.0,
+        "ask_total_usd": 0.0,
+        "near_bid_usd": 0.0,
+        "near_ask_usd": 0.0,
+        "top_bid_price": 0.0,
+        "top_bid_usd": 0.0,
+        "top_ask_price": 0.0,
+        "top_ask_usd": 0.0,
+    }
+    if curr_price <= 0:
+        return ob
+    try:
+        r = requests.get(
+            f"{BINANCE_BASE_URL}/depth",
+            params={"symbol": symbol, "limit": limit},
+            timeout=5,
+        )
+        if r.status_code != 200:
+            return ob
+        data = r.json()
+        bids = data.get("bids", [])
+        asks = data.get("asks", [])
+
+        min_bid_px = curr_price * 0.80
+        max_ask_px = curr_price * 1.35
+        near_low_px = curr_price * 0.95
+        near_high_px = curr_price * 1.05
+
+        bid_total = 0.0
+        ask_total = 0.0
+        near_bid = 0.0
+        near_ask = 0.0
+        top_bid_px, top_bid_usd = 0.0, 0.0
+        top_ask_px, top_ask_usd = 0.0, 0.0
+
+        for p_str, q_str in bids:
+            px, qty = float(p_str), float(q_str)
+            usd = px * qty
+            bid_total += usd
+            if px >= near_low_px:
+                near_bid += usd
+            if px >= min_bid_px and usd > top_bid_usd:
+                top_bid_px, top_bid_usd = px, usd
+
+        for p_str, q_str in asks:
+            px, qty = float(p_str), float(q_str)
+            usd = px * qty
+            ask_total += usd
+            if px <= near_high_px:
+                near_ask += usd
+            if px <= max_ask_px and usd > top_ask_usd:
+                top_ask_px, top_ask_usd = px, usd
+
+        ob.update({
+            "bid_total_usd": bid_total,
+            "ask_total_usd": ask_total,
+            "near_bid_usd": near_bid,
+            "near_ask_usd": near_ask,
+            "top_bid_price": top_bid_px,
+            "top_bid_usd": top_bid_usd,
+            "top_ask_price": top_ask_px,
+            "top_ask_usd": top_ask_usd,
+        })
+    except Exception:
+        pass
+    return ob
+
+
 def _analyze_whale_candidate(
     symbol: str,
     ticker_info: Dict[str, Any],
@@ -270,9 +345,10 @@ def _analyze_whale_candidate(
     if resist <= curr_price:
         resist = curr_price * 1.05
 
-    # 2. Data Paus: FAPI (jika bisa) + Spot aggTrades + Hyperliquid Perp
+    # 2. Data Paus: FAPI (jika bisa) + Spot aggTrades + Hyperliquid Perp + Orderbook Walls
     fapi = _get_fapi_whale_metrics(symbol, period=timeframe) if fapi_ok else {}
     flow = _get_spot_aggtrades_flow(symbol, limit=500)
+    ob = _get_orderbook_walls(symbol, curr_price, limit=500)
     hl = hl_map.get(base_coin, {})
 
     # 3. Hitung Skor Arah Paus (Long vs Short)
@@ -340,6 +416,18 @@ def _analyze_whale_candidate(
     if hl.get("oi_usd", 0) >= 1_000_000:
         reasons.append(f"HL OI ${hl['oi_usd']/1e6:.1f}M")
 
+    # E. Antrean Besar Orderbook (Buy Wall vs Sell Wall)
+    top_bid_usd = ob.get("top_bid_usd", 0.0)
+    top_ask_usd = ob.get("top_ask_usd", 0.0)
+    near_bid = ob.get("near_bid_usd", 0.0)
+    near_ask = ob.get("near_ask_usd", 0.0)
+    if top_bid_usd >= 8_000 and near_bid >= max(10_000, near_ask * 1.8):
+        long_pts += 10
+        reasons.append(f"Buy Wall ${top_bid_usd/1000:.1f}K@${format_price(ob['top_bid_price'])}")
+    elif top_ask_usd >= 8_000 and near_ask >= max(10_000, near_bid * 1.8):
+        short_pts += 10
+        reasons.append(f"Sell Wall ${top_ask_usd/1000:.1f}K@${format_price(ob['top_ask_price'])}")
+
     # Tentukan arah dominan
     if long_pts >= short_pts:
         direction = "LONG"
@@ -404,6 +492,7 @@ def _analyze_whale_candidate(
         "rsi_tf": round(rsi_tf, 1),
         "funding_pct": round(funding, 4),
         "flow": flow,
+        "orderbook": ob,
         "fapi": fapi,
         "hl": hl,
         "reasons": reasons[:4] if reasons else ["Aktivitas Normal"],
